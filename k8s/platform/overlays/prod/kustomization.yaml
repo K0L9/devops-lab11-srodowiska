@@ -1,0 +1,12 @@
+# Środowisko PROD
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: prod
+resources: [../../base, namespace.yaml, external-access.yaml]
+configMapGenerator:
+  - name: monitoring-env
+    literals: [ENVIRONMENT=prod, RETENTION=15d, LOG_RETENTION=360h]
+patches:
+  - target: { kind: Service, name: grafana }
+    patch: |
+      - { op: replace, path: /spec/ports/0/nodePort, value: 30312 }

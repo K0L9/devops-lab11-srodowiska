@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: notes-app }
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5            # ile poprzednich wersji zostaje do rollbacku
+  progressDeadlineSeconds: 60        # po tym czasie wdrożenie jest uznane za nieudane
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }   # stary pod znika dopiero, gdy nowy jest gotowy
+  selector: { matchLabels: { app: notes-app } }
+  template:
+    metadata: { labels: { app: notes-app } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: app
+          image: notes-app:IMAGE_TAG            # podmienia scripts/deploy.ps1
+          imagePullPolicy: IfNotPresent
+          ports: [{ containerPort: 5000 }]
+          envFrom:                              # cała różnica między środowiskami
+            - configMapRef: { name: app-config }
+            - configMapRef: { name: db-config }
+            - secretRef: { name: app-secret }
+          startupProbe: { httpGet: { path: /live, port: 5000 }, periodSeconds: 2, failureThreshold: 25 }
+          readinessProbe: { httpGet: { path: /health, port: 5000 }, periodSeconds: 5, timeoutSeconds: 4 }
+          livenessProbe: { httpGet: { path: /live, port: 5000 }, periodSeconds: 10, timeoutSeconds: 4 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { cpu: 500m, memory: 192Mi } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: notes-app }
+spec:
+  type: NodePort
+  externalTrafficPolicy: Local       # zachowuje adres klienta, potrzebny w NetworkPolicy
+  selector: { app: notes-app }
+  ports: [{ port: 5000, nodePort: 30100 }]     # numer portu ustawia nakładka środowiska

@@ -1,0 +1,13 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: test
+resources: [../../base]
+# nazwa ConfigMap dostaje skrót zawartości: zmiana konfiguracji = nowa wersja Deploymentu,
+# więc rollback przywraca obraz RAZEM z pasującą do niego konfiguracją
+configMapGenerator:
+  - { name: app-config, envs: [app.env] }
+  - { name: db-config, envs: [db.env] }
+patches:
+  - target: { kind: Service, name: notes-app }
+    patch: |
+      - { op: replace, path: /spec/ports/0/nodePort, value: 30111 }

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <title>Notatki - {{ info.app_env }}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="{{ info.app_env }}">
+  <header>
+    <span class="badge">{{ "PRODUKCJA" if info.app_env == "production" else "ŚRODOWISKO TESTOWE" }}</span>
+    <h1>Notatki</h1>
+    <p>wersja <b>{{ info.version }}</b>, commit <b>{{ info.commit }}</b>, pod <b>{{ info.hostname }}</b></p>
+  </header>
+  <main>
+    <section>
+      <h2>Konfiguracja środowiska</h2>
+      <table>
+        <tr><th>Baza danych</th><td>{{ cfg.POSTGRES_DB }}</td></tr>
+        <tr><th>Powiadomienia</th><td>{{ cfg.NOTIFY_URL }}</td></tr>
+        <tr><th>Poziom logów</th><td>{{ cfg.LOG_LEVEL }}</td></tr>
+        <tr><th>Czyszczenie danych</th><td>{{ "dozwolone" if cfg.ALLOW_DATA_RESET else "zablokowane" }}</td></tr>
+      </table>
+    </section>
+    <section>
+      <h2>Ostatnie notatki (wszystkich: {{ count }})</h2>
+      <ul>
+        {% for n in notes %}<li>#{{ n.id }} {{ n.text }}</li>{% else %}<li>brak danych</li>{% endfor %}
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

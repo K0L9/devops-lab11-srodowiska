@@ -1,0 +1,23 @@
+# Ręczny powrót do poprzedniej wersji: Actions -> Rollback -> Run workflow.
+# PROD wymaga zatwierdzenia tak samo jak zwykłe wdrożenie.
+name: Rollback
+on:
+  workflow_dispatch:
+    inputs:
+      environment: { description: Środowisko, type: choice, options: [test, prod] }
+      revision: { description: "Rewizja (0 = poprzednia)", type: number, default: 0 }
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    name: Rollback ${{ inputs.environment }}
+    runs-on: [self-hosted, windows, lab11]
+    environment: ${{ inputs.environment == 'prod' && 'production' || 'test' }}
+    defaults: { run: { shell: pwsh } }
+    env:
+      REVISION: ${{ inputs.revision }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./scripts/rollback.ps1 -Environment ${{ inputs.environment }} -Revision ([int]$env:REVISION)

@@ -1,0 +1,11 @@
+groups:
+  - name: notes-app
+    rules:
+      - alert: BrakDzialajacejAplikacji
+        expr: (sum(up{job="notes-app"}) or vector(0)) == 0
+        for: 15s
+        annotations: { summary: "Żaden pod aplikacji nie odpowiada" }
+      - alert: DuzoBledow5xx
+        expr: sum(rate(app_requests_total{status=~"5.."}[1m])) / sum(rate(app_requests_total[1m])) > 0.05
+        for: 15s
+        annotations: { summary: "Ponad 5% żądań kończy się błędem serwera" }

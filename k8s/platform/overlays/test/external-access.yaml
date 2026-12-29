@@ -1,0 +1,12 @@
+# Z usługi zewnętrznej to środowisko może używać wyłącznie wariantu "sandbox".
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: allow-notify-sandbox }
+spec:
+  podSelector: { matchLabels: { app: notes-app } }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: external } }
+          podSelector: { matchLabels: { app: notify-sandbox } }
+      ports: [{ port: 8080 }]

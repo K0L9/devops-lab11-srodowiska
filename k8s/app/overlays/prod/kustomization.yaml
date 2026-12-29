@@ -1,0 +1,17 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: prod
+resources: [../../base]
+# nazwa ConfigMap dostaje skrót zawartości: zmiana konfiguracji = nowa wersja Deploymentu,
+# więc rollback przywraca obraz RAZEM z pasującą do niego konfiguracją
+configMapGenerator:
+  - { name: app-config, envs: [app.env] }
+  - { name: db-config, envs: [db.env] }
+replicas: [{ name: notes-app, count: 3 }]      # TEST ma jedną replikę
+patches:
+  - target: { kind: Service, name: notes-app }
+    patch: |
+      - { op: replace, path: /spec/ports/0/nodePort, value: 30112 }
+  - target: { kind: StatefulSet, name: postgres }
+    patch: |
+      - { op: replace, path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage, value: 1Gi }

@@ -1,0 +1,14 @@
+# sekrety i kubeconfigi nigdy nie trafiają do repo (powstają w scripts/bootstrap.ps1)
+*.kubeconfig
+secret*.env
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+zap/
+*.aux
+*.log
+*.out
+*.toc

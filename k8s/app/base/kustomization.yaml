@@ -1,0 +1,4 @@
+# Część wspólna aplikacji. Sama w sobie nie jest wdrażana, robią to nakładki test i prod.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [postgres.yaml, app.yaml]

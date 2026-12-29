@@ -1,0 +1,16 @@
+# Lokalny klaster Kubernetes w Dockerze: jeden węzeł, środowiska rozdzielone przez namespace'y.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: lab11
+# Docker Desktop (WSL2) działa z cgroup v1, a kubelet od 1.35 domyślnie odmawia wtedy startu
+kubeadmConfigPatches:
+  - |
+    kind: KubeletConfiguration
+    failCgroupV1: false
+nodes:
+  - role: control-plane
+    extraPortMappings:        # osobne porty dla środowisk, dostępne tylko z tego komputera
+      - { containerPort: 30111, hostPort: 8111, listenAddress: 127.0.0.1 }   # aplikacja TEST
+      - { containerPort: 30112, hostPort: 8112, listenAddress: 127.0.0.1 }   # aplikacja PROD
+      - { containerPort: 30311, hostPort: 3011, listenAddress: 127.0.0.1 }   # Grafana TEST
+      - { containerPort: 30312, hostPort: 3012, listenAddress: 127.0.0.1 }   # Grafana PROD

@@ -1,0 +1,13 @@
+body { margin: 0; font-family: "Segoe UI", sans-serif; background: #f4f5f7; color: #1f2328; }
+header { padding: 28px 48px; color: #fff; }
+header h1 { margin: 12px 0 4px; }
+header p { margin: 0; }
+.test header { background: #b35900; }
+.production header { background: #116329; }
+.badge { background: #fff; color: #1f2328; font-weight: 700; padding: 6px 14px; border-radius: 4px; }
+main { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 24px 48px; }
+section { background: #fff; border: 1px solid #d0d7de; border-radius: 6px; padding: 8px 24px 20px; }
+h2 { font-size: 18px; }
+th { text-align: left; padding: 6px 20px 6px 0; font-weight: 600; white-space: nowrap; vertical-align: top; }
+td { overflow-wrap: anywhere; }
+li { padding: 3px 0; }

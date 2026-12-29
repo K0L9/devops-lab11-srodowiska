@@ -1,0 +1,14 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+  external_labels: { environment: "${ENVIRONMENT}" }
+rule_files: [/etc/prometheus/alerts.yml]
+scrape_configs:
+  - job_name: notes-app
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: { own_namespace: true }     # tylko pody tego samego środowiska
+    relabel_configs:
+      - { source_labels: [__meta_kubernetes_pod_label_app], regex: notes-app, action: keep }
+      - { source_labels: [__meta_kubernetes_pod_phase], regex: Running, action: keep }
+      - { source_labels: [__meta_kubernetes_pod_name], target_label: pod }

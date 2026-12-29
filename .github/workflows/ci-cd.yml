@@ -1,0 +1,152 @@
+# =====================================================================
+#  Jeden obraz przechodzi kolejno przez środowiska:
+#
+#   quality ─► build ─► deploy-test ─► validate-test ─► security-test ─┐
+#                  └──► image-scan ────────────────────────────────────┴─► [APROBATA] ─► deploy-prod
+#
+#  Pull request: tylko quality. Push do main: całość.
+# =====================================================================
+name: CI/CD
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "screenshots/**", "sprawozdanie/**"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Drugi przebieg czeka na koniec pierwszego, więc zatwierdzana wersja to ta, która działa na TEST
+concurrency: { group: "ci-${{ github.ref }}", cancel-in-progress: false }
+
+env:
+  IMAGE: ghcr.io/k0l9/devops-lab11-srodowiska
+
+jobs:
+  quality:
+    name: Lint, SAST, testy jednostkowe
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: requirements*.txt }
+      - run: pip install -q -r requirements-dev.txt
+      - run: ruff check .
+      - name: Bandit (analiza bezpieczeństwa kodu)
+        run: bandit -r app k8s/external
+      - run: pytest -v
+      - name: Poprawność manifestów obu środowisk
+        run: |
+          for d in k8s/app/overlays/{test,prod} k8s/platform/overlays/{test,prod} k8s/external; do
+            kubectl kustomize "$d" > /dev/null && echo "OK $d"
+          done
+
+  build:
+    name: Budowa obrazu (jeden dla TEST i PROD)
+    needs: quality
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: write }
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        run: echo "version=$(cat VERSION)-$GITHUB_RUN_NUMBER" | tee -a "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069   # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550   # v4.8.0
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc   # v7.4.0
+        with:
+          context: .
+          push: true
+          provenance: false
+          tags: ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
+          build-args: |
+            APP_VERSION=${{ steps.version.outputs.version }}
+            GIT_SHA=${{ github.sha }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  image-scan:
+    name: Trivy (podatności w obrazie)
+    needs: build
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: read }
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550   # v4.8.0
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25   # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ needs.build.outputs.version }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"          # znana poprawka na poważną podatność = blokada PROD
+
+  deploy-test:
+    name: Wdrożenie TEST (automatyczne)
+    needs: build
+    runs-on: [self-hosted, windows, lab11]
+    environment: { name: test, url: "http://localhost:8111" }
+    permissions: { contents: read, packages: read }
+    outputs:
+      previous: ${{ steps.deploy.outputs.previous }}
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550   # v4.8.0
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - id: deploy
+        run: ./scripts/deploy.ps1 -Environment test -Image "$env:IMAGE`:${{ needs.build.outputs.version }}"
+
+  validate-test:
+    name: Testy automatyczne na TEST
+    needs: [build, deploy-test]
+    runs-on: [self-hosted, windows, lab11]
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./scripts/test-env.ps1 -Environment test -Version "${{ needs.build.outputs.version }}"
+      - name: Rollback TEST po nieudanych testach
+        if: failure() && needs.deploy-test.outputs.previous != '0'
+        run: ./scripts/rollback.ps1 -Environment test -Revision ${{ needs.deploy-test.outputs.previous }}
+
+  security-test:
+    name: OWASP ZAP na TEST
+    needs: validate-test       # dopiero gdy testy funkcjonalne przeszły
+    runs-on: [self-hosted, windows, lab11]
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v7
+      - name: ZAP baseline
+        run: |
+          New-Item -ItemType Directory -Force zap | Out-Null
+          Copy-Item .github/zap-rules.tsv zap/
+          docker run --rm -v "${PWD}/zap:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable `
+            zap-baseline.py -t http://host.docker.internal:8111 -c zap-rules.tsv -I -r raport.html
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: raport-zap, path: zap/raport.html }
+
+  deploy-prod:
+    name: Wdrożenie PROD (po zatwierdzeniu)
+    needs: [build, image-scan, validate-test, security-test]     # wszystkie muszą się udać
+    runs-on: [self-hosted, windows, lab11]
+    environment: { name: production, url: "http://localhost:8112" }     # wymagany zatwierdzający
+    permissions: { contents: read, packages: read }
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550   # v4.8.0
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - id: deploy
+        run: ./scripts/deploy.ps1 -Environment prod -Image "$env:IMAGE`:${{ needs.build.outputs.version }}"
+      - id: smoke
+        name: Testy smoke na PROD (tylko odczyt)
+        run: ./scripts/test-env.ps1 -Environment prod -Version "${{ needs.build.outputs.version }}"
+      - name: Rollback PROD po nieudanych testach
+        if: failure() && steps.smoke.outcome == 'failure' && steps.deploy.outputs.previous != '0'
+        run: ./scripts/rollback.ps1 -Environment prod -Revision ${{ steps.deploy.outputs.previous }}

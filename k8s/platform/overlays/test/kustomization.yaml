@@ -1,0 +1,12 @@
+# Środowisko TEST
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: test
+resources: [../../base, namespace.yaml, external-access.yaml]
+configMapGenerator:
+  - name: monitoring-env
+    literals: [ENVIRONMENT=test, RETENTION=1d, LOG_RETENTION=24h]
+patches:
+  - target: { kind: Service, name: grafana }
+    patch: |
+      - { op: replace, path: /spec/ports/0/nodePort, value: 30311 }

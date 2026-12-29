@@ -1,0 +1,29 @@
+// Alloy czyta logi podów przez API Kubernetesa (prawa ma tylko do swojego namespace) i wysyła do Loki.
+discovery.kubernetes "pods" {
+  role = "pod"
+  namespaces { names = [sys.env("ENVIRONMENT")] }
+}
+discovery.relabel "pods" {
+  targets = discovery.kubernetes.pods.targets
+  rule {
+    source_labels = ["__meta_kubernetes_pod_label_app"]
+    regex         = "notes-app|postgres"
+    action        = "keep"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_pod_label_app"]
+    target_label  = "app"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_pod_name"]
+    target_label  = "pod"
+  }
+}
+loki.source.kubernetes "pods" {
+  targets    = discovery.relabel.pods.output
+  forward_to = [loki.write.local.receiver]
+}
+loki.write "local" {
+  endpoint { url = "http://loki:3100/loki/api/v1/push" }
+  external_labels = { environment = sys.env("ENVIRONMENT") }
+}

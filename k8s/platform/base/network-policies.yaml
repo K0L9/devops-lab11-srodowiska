@@ -1,0 +1,45 @@
+# Ruch sieciowy: domyślnie wszystko zabronione, poniżej tylko potrzebne wyjątki.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: default-deny }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Pody jednego środowiska widzą się nawzajem (oraz DNS klastra), ale nie widzą drugiego środowiska.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: allow-same-namespace }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{ podSelector: {} }]
+  egress:
+    - to: [{ podSelector: {} }]
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+---
+# Wejście z przeglądarki (NodePort) do aplikacji i Grafany, z wyłączeniem adresów innych podów.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: allow-from-outside }
+spec:
+  podSelector: { matchExpressions: [{ key: app, operator: In, values: [notes-app, grafana] }] }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.244.0.0/16] } }]
+      ports: [{ port: 5000 }, { port: 3000 }]
+---
+# Prometheus i Alloy pytają API Kubernetesa o listę podów swojego środowiska.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: allow-monitoring-to-api }
+spec:
+  podSelector: { matchExpressions: [{ key: app, operator: In, values: [prometheus, alloy] }] }
+  policyTypes: [Egress]
+  egress:
+    - ports: [{ port: 6443 }, { port: 443 }]
+      to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.244.0.0/16] } }]

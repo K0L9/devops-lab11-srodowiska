@@ -1,0 +1,56 @@
+# Symulacja zewnętrznego dostawcy powiadomień: piaskownica i wersja produkcyjna.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: notify-sandbox }
+spec:
+  selector: { matchLabels: { app: notify-sandbox } }
+  template:
+    metadata: { labels: { app: notify-sandbox } }
+    spec:
+      containers:
+        - name: notify
+          image: python:3.12-slim
+          command: [python, /srv/notify_stub.py]
+          env:
+            - { name: MODE, value: sandbox }
+            - name: API_KEY
+              valueFrom: { secretKeyRef: { name: notify-keys, key: sandbox } }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /, port: 8080 }, periodSeconds: 3 }
+          securityContext: { runAsNonRoot: true, runAsUser: 1000, allowPrivilegeEscalation: false }
+          resources: { requests: { cpu: 10m, memory: 24Mi }, limits: { cpu: 200m, memory: 64Mi } }
+          volumeMounts: [{ name: code, mountPath: /srv }]
+      volumes: [{ name: code, configMap: { name: notify-code } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: notify-sandbox }
+spec: { selector: { app: notify-sandbox }, ports: [{ port: 8080 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: notify-live }
+spec:
+  selector: { matchLabels: { app: notify-live } }
+  template:
+    metadata: { labels: { app: notify-live } }
+    spec:
+      containers:
+        - name: notify
+          image: python:3.12-slim
+          command: [python, /srv/notify_stub.py]
+          env:
+            - { name: MODE, value: live }
+            - name: API_KEY
+              valueFrom: { secretKeyRef: { name: notify-keys, key: live } }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /, port: 8080 }, periodSeconds: 3 }
+          securityContext: { runAsNonRoot: true, runAsUser: 1000, allowPrivilegeEscalation: false }
+          resources: { requests: { cpu: 10m, memory: 24Mi }, limits: { cpu: 200m, memory: 64Mi } }
+          volumeMounts: [{ name: code, mountPath: /srv }]
+      volumes: [{ name: code, configMap: { name: notify-code } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: notify-live }
+spec: { selector: { app: notify-live }, ports: [{ port: 8080 }] }
