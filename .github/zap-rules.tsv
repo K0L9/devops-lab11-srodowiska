@@ -1,5 +1,4 @@
-# Reguły OWASP ZAP: FAIL przerywa pipeline (aplikacja musi wysyłać te nagłówki)
+# Reguły OWASP ZAP (skan pasywny): FAIL przerywa pipeline (aplikacja musi wysyłać te nagłówki)
 10020	FAIL	(brak ochrony przed clickjackingiem)
 10021	FAIL	(brak X-Content-Type-Options)
 10038	FAIL	(brak Content-Security-Policy)
-40018	FAIL	(SQL Injection)

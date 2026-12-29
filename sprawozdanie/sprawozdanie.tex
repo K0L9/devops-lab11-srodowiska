@@ -1,0 +1,270 @@
+% Sprawozdanie - DevOps, Laboratorium 11 (Wydzielanie środowisk). Kompilacja: pdflatex x2
+\documentclass[11pt,a4paper]{article}
+\usepackage{../../tools/latex/devops-raport}
+
+\labnum{11}
+\labtopic{Wydzielanie środowiska\\[4pt] produkcyjnego od testowego}
+\labdate{29 grudnia 2026}
+\labrepo{https://github.com/K0L9/devops-lab11-srodowiska}{github.com/K0L9/devops-lab11-srodowiska}
+
+\begin{document}
+\maketitlepage
+
+\section{Cel ćwiczenia}
+Celem ćwiczenia było rozdzielenie środowiska testowego i produkcyjnego tak, żeby ta sama aplikacja działała w obu,
+ale z inną konfiguracją, innymi danymi i innymi uprawnieniami. Nowa wersja ma trafiać najpierw na TEST, a na PROD dopiero
+po testach i zatwierdzeniu. Separację nie tylko skonfigurowałem, ale też sprawdziłem, próbując ją obejść.
+
+\section{Środowisko}
+\begin{table}[H]\centering
+\begin{tabular}{ll}
+\toprule
+\textbf{Element} & \textbf{Wersja / wartość} \\
+\midrule
+System operacyjny & Windows 11 Pro, Docker Desktop 27.2.0 \\
+Klaster & kind 0.33.0, Kubernetes 1.37.0 \\
+Aplikacja & Python 3.12, Flask 3.1.3, gunicorn 23, PostgreSQL 16 \\
+Pipeline & GitHub Actions, GHCR, własny runner \texttt{koval-pc-lab11} \\
+Monitoring i logi & Prometheus 3.1.0, Loki 3.3.2, Alloy 1.5.1, Grafana 11.4.0 \\
+Testy bezpieczeństwa & Bandit 1.9.4, Trivy, OWASP ZAP \\
+\midrule
+Repozytorium & \repolink \\
+\bottomrule
+\end{tabular}
+\caption{Środowisko pracy}
+\end{table}
+
+\section{Realizacja}
+
+\subsection{Przygotowanie środowisk (punkt 1)}
+
+\paragraph{1a-b. Dwa środowiska w klastrze.} Utworzyłem klaster Kubernetes z dwoma namespace'ami: \texttt{test} i
+\texttt{prod}. Trzeci, \texttt{external}, udaje firmę zewnętrzną wysyłającą powiadomienia. Każde środowisko ma komplet
+własnych usług: aplikację, bazę danych i monitoring. \texttt{ResourceQuota} ogranicza pamięć i liczbę podów, więc
+przeciążony TEST nie zabierze zasobów produkcji.
+
+\shot{lab11_01_srodowiska.png}{Namespace'y, pody obu środowisk i limity zasobów}
+
+\paragraph{1c. Odrębne konfiguracje.} Różnice między środowiskami zebrałem w tabeli:
+
+\begin{table}[H]\centering\small
+\begin{tabular}{lll}
+\toprule
+ & \textbf{TEST} & \textbf{PROD} \\
+\midrule
+Adres aplikacji & \texttt{localhost:8111} & \texttt{localhost:8112} \\
+Liczba replik & 1 & 3 \\
+Baza danych & \texttt{notes\_test}, dysk 256 MB & \texttt{notes\_prod}, dysk 1 GB \\
+Usługa powiadomień & \texttt{notify-sandbox} & \texttt{notify-live} \\
+Poziom logów & DEBUG & INFO \\
+Czyszczenie danych przez API & dozwolone & zablokowane \\
+Limit pamięci / podów & 2 GB / 10 & 3 GB / 15 \\
+Metryki / logi przechowywane przez & 1 dzień / 1 dzień & 15 dni / 15 dni \\
+Grafana & \texttt{localhost:3011} & \texttt{localhost:3012} \\
+\bottomrule
+\end{tabular}
+\caption{Różnice między środowiskami}
+\end{table}
+
+Celowo \textbf{takie same} są obraz aplikacji, wersja PostgreSQL i manifesty bazowe. Im mniej różnic, tym więcej mówi
+wynik testów o zachowaniu na produkcji.
+
+\subsection{Konfiguracja aplikacji (punkt 2)}
+
+\paragraph{2a. Pliki konfiguracyjne.} Użyłem narzędzia Kustomize. Katalog \texttt{base} zawiera część wspólną, a nakładki
+\texttt{overlays/test} i \texttt{overlays/prod} tylko różnice:
+
+\shot[0.8]{lab11_02_konfiguracja.png}{Porównanie plików konfiguracyjnych TEST i PROD}
+
+\paragraph{2b. Wczytywanie konfiguracji.} Z plików powstają ConfigMapy, a hasła i klucze API są w Secretach. Aplikacja
+dostaje jedne i drugie jako zmienne środowiskowe:
+\begin{lstlisting}[language=yaml,caption={\texttt{k8s/app/base/app.yaml} (fragment)}]
+envFrom:                              # cała różnica między środowiskami
+  - configMapRef: { name: app-config }
+  - configMapRef: { name: db-config }
+  - secretRef: { name: app-secret }
+\end{lstlisting}
+Haseł nie ma w repozytorium. Skrypt \texttt{bootstrap.ps1} losuje je osobno dla każdego środowiska i zapisuje tylko
+w klastrze. Kustomize dodaje do nazwy ConfigMapy skrót jej zawartości, więc zmiana konfiguracji tworzy nową wersję
+wdrożenia, a rollback przywraca obraz razem z pasującą konfiguracją.
+
+Aplikacja sprawdza konfigurację przy starcie i w razie błędu się nie uruchamia:
+\begin{lstlisting}[language=Python,caption={\texttt{app/config.py} (fragment)}]
+missing = [key for key in REQUIRED if not env.get(key)]
+if missing:
+    raise ConfigError(f"Brak zmiennych środowiskowych: {', '.join(missing)}")
+...
+if cfg["ALLOW_DATA_RESET"] and cfg["APP_ENV"] == "production":
+    raise ConfigError("ALLOW_DATA_RESET=true jest zabronione na produkcji")
+\end{lstlisting}
+Dodatkowo baza jest przy pierwszym starcie podpisywana nazwą środowiska. Aplikacja testowa podłączona przez pomyłkę do
+bazy produkcyjnej nie wystartuje.
+
+\paragraph{2c. Test działania.} Obie strony pochodzą z tego samego obrazu. Kolor nagłówka zmniejsza ryzyko pomylenia okien.
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.49\linewidth]{lab11_03a_test.png}\hfill
+\includegraphics[width=0.49\linewidth]{lab11_03b_prod.png}
+\caption{Ta sama wersja aplikacji na TEST (po lewej) i PROD (po prawej)}
+\end{figure}
+
+\subsection{Pipeline CI/CD (punkt 3)}
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=5mm, every node/.style={font=\footnotesize},
+  s/.style={draw, rounded corners=2pt, align=center, minimum height=11mm, inner sep=4pt}, >={Stealth[length=2mm]}]
+\node[s] (q) {lint, Bandit,\\testy jedn.};
+\node[s, right=of q] (b) {budowa\\obrazu};
+\node[s, right=of b, fill=orange!15] (t) {wdrożenie\\TEST};
+\node[s, right=of t, fill=orange!15] (v) {testy\\na TEST};
+\node[s, right=of v, fill=orange!15] (z) {OWASP\\ZAP};
+\node[s, right=of z, very thick] (a) {ręczna\\aprobata};
+\node[s, right=of a, fill=green!15] (p) {wdrożenie\\PROD};
+\node[s, below=6mm of v] (i) {Trivy: skan obrazu};
+\draw[->] (q) -- (b); \draw[->] (b) -- (t); \draw[->] (t) -- (v); \draw[->] (v) -- (z); \draw[->] (z) -- (a); \draw[->] (a) -- (p);
+\draw[->] (b.south) |- (i.west); \draw[->] (i.east) -| (a.south);
+\end{tikzpicture}
+\caption{Etapy pipeline'u. Błąd na dowolnym z nich zamyka drogę na PROD}
+\end{figure}
+
+\paragraph{3a. Najpierw TEST.} Po wysłaniu zmiany do gałęzi \texttt{main} obraz jest budowany \textbf{raz} i trafia do GHCR.
+Pipeline wdraża go na TEST, a później dokładnie ten sam obraz na PROD.
+
+\paragraph{3b. Testy automatyczne.} Na TEST działa pełny zestaw testów, które zapisują, usuwają i czyszczą dane. Na PROD
+ten sam skrypt uruchamia tylko testy oznaczone jako \texttt{smoke}, które niczego nie zapisują.
+
+\needspace{9\baselineskip}
+\paragraph{3c. Zatwierdzenie.} Środowisko \texttt{production} w GitHub ma wymaganego zatwierdzającego i przyjmuje wdrożenia
+tylko z gałęzi \texttt{main}:
+\begin{lstlisting}[language=yaml,caption={\texttt{.github/workflows/ci-cd.yml} (fragment)}]
+deploy-prod:
+  needs: [build, image-scan, validate-test, security-test]   # wszystkie muszą się udać
+  environment: { name: production, url: "http://localhost:8112" }   # wymagany zatwierdzający
+\end{lstlisting}
+
+\shot[0.9]{lab11_05_czeka_na_aprobate.png}{Wszystkie etapy TEST zakończone, wdrożenie PROD czeka na zatwierdzenie}
+
+\shot[0.9]{lab11_06_przed_aprobata.png}{Stan w tym samym momencie: TEST ma już wersję 1.0.0-1, PROD jeszcze poprzednią}
+
+\paragraph{3d. Test procesu.} Sprawdziłem cztery sytuacje:
+
+\begin{table}[H]\centering\small
+\begin{tabular}{p{5.6cm}p{4.2cm}p{4.2cm}}
+\toprule
+\textbf{Zmiana} & \textbf{TEST} & \textbf{PROD} \\
+\midrule
+1.0.0, pierwsza wersja & wdrożona & wdrożona po aprobacie \\
+1.1.0 bez migracji bazy & testy nie przeszły, rollback & pominięty \\
+1.1.0 z migracją & wdrożona & wdrożona po aprobacie \\
+Błędny adres bazy tylko na PROD & wdrożona, testy przeszły & rollback, bez przerwy w działaniu \\
+\bottomrule
+\end{tabular}
+\caption{Przetestowane scenariusze wdrożeń}
+\end{table}
+
+W drugim scenariuszu kod korzystał z kolumny, której nie było w bazie. Testy jednostkowe tego nie wykryły, bo używają
+atrapy bazy. Błąd wyszedł dopiero na TEST i tam się zatrzymał.
+
+\shot[0.9]{lab11_08_test_zatrzymal.png}{Nieudane testy na TEST: ZAP i wdrożenie PROD zostały pominięte}
+
+\subsection{Separacja danych i usług (punkt 4)}
+
+\paragraph{4a. Odrębne bazy danych.} Każde środowisko ma osobny serwer PostgreSQL z własnym dyskiem, użytkownikiem
+i hasłem. Osobna baza na wspólnym serwerze byłaby prostsza, ale wtedy test obciążeniowy albo awaria serwera dotknęłyby
+także produkcji.
+
+\paragraph{4b. Różne endpointy.} Atrapa dostawcy powiadomień działa w dwóch wariantach, tak jak u prawdziwych dostawców.
+Wariant \texttt{sandbox} tylko zapisuje wiadomość, a \texttt{live} ,,wysyła'' ją do klienta. Każdy ma inny klucz API.
+
+\shot{lab11_04_uslugi.png}{Osobne dyski i serwery baz oraz powiadomienia trafiające do właściwego wariantu usługi}
+
+\paragraph{4c. Weryfikacja separacji.} Dostęp między środowiskami blokują cztery niezależne warstwy:
+\begin{itemize}
+  \item \textbf{sieć}: \texttt{NetworkPolicy} domyślnie zabrania całego ruchu i przepuszcza tylko połączenia w obrębie środowiska
+        oraz do właściwego wariantu usługi zewnętrznej;
+  \item \textbf{hasła}: inne w każdym środowisku;
+  \item \textbf{uprawnienia}: konto wdrożeniowe TEST nie ma żadnych praw w \texttt{prod}, a Secretów nie odczyta nawet u siebie;
+  \item \textbf{aplikacja}: sprawdza, do kogo należy baza.
+\end{itemize}
+
+Skrypt \texttt{verify-separation.ps1} próbuje obejść trzy pierwsze (czwartą sprawdza test jednostkowy). Najpierw uruchamia na
+TEST pełne testy razem z czyszczeniem bazy i porównuje sumę kontrolną danych PROD. Potem próbuje połączyć się z podów
+testowych z produkcją i zalogować do niej hasłem z TEST. Przy każdej blokadzie sprawdza też połączenie dozwolone, żeby
+było wiadomo, że zadziałała reguła, a nie zwykły brak sieci.
+
+\shot[0.85]{lab11_07_separacja.png}{Weryfikacja separacji: dane PROD bez zmian, niedozwolone połączenia zablokowane}
+
+\subsection{Zadania dodatkowe (punkt 5)}
+
+\paragraph{5a. Osobny monitoring i logi.} Każdy namespace ma własnego Prometheusa, Loki i Grafanę. Alloy zbiera logi
+przez API Kubernetesa, a jego konto ma dostęp tylko do podów swojego środowiska. Dane się więc nie mieszają: błędy 500
+wadliwej wersji 1.1.0 widać wyłącznie na panelu TEST. Zdefiniowałem też alerty: brak działającej aplikacji i ponad 5\% błędów.
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.49\linewidth]{lab11_10a_grafana_test.png}\hfill
+\includegraphics[width=0.49\linewidth]{lab11_10b_grafana_prod.png}
+\caption{Grafana TEST (6 błędów po wadliwej wersji, powiadomienia \texttt{sandbox}) i PROD (0 błędów, \texttt{live})}
+\end{figure}
+
+\paragraph{5b. Rollback.} Działa na trzy sposoby. \textbf{Po nieudanych testach} pipeline przywraca na TEST poprzednią wersję:
+
+\shot[0.95]{lab11_09_rollback_test.png}{Wersja 1.1.0 bez migracji: 3 testy nieudane, powrót do 1.0.0-1 w 5,1 s}
+
+\textbf{Po nieudanym starcie} wycofuje ją \texttt{deploy.ps1}. Sprawdziłem to, podając błędny adres bazy tylko
+w konfiguracji PROD. TEST nie mógł tego wykryć, bo ma własną konfigurację. Nowy pod nie przeszedł kontroli gotowości,
+więc nie dostał ruchu, a stare trzy działały dalej. Podczas całego wdrożenia wysłałem do PROD 1182 żądania i
+\textbf{wszystkie zakończyły się powodzeniem}.
+
+\shot{lab11_11_rollback_prod.png}{Błędna konfiguracja PROD: automatyczny rollback i brak przerwy w działaniu}
+
+\textbf{Ręcznie} służy do tego workflow \texttt{Rollback}, który na PROD wymaga takiej samej aprobaty. Nieudane rewizje są
+oznaczane i pomijane, więc powrót zawsze prowadzi do ostatniej sprawnej wersji.
+
+\shot[0.95]{lab11_13_rollback_reczny.png}{Ręczny rollback PROD z 1.1.0-5 do 1.1.0-3. Wersja 1.1.0-4 jest oznaczona jako nieudana i pominięta}
+
+\paragraph{5c. Testy bezpieczeństwa przed PROD.} Bandit sprawdza kod, Trivy podatności w obrazie, a OWASP ZAP skanuje
+działającą aplikację na TEST. Podatność HIGH lub CRITICAL z dostępną poprawką albo brak nagłówków bezpieczeństwa
+blokują wdrożenie na PROD.
+
+\shot[0.95]{lab11_12_bezpieczenstwo.png}{Wyniki dla wersji 1.1.0-3: Bandit i Trivy bez znalezisk, ZAP 66 reguł zaliczonych i 2 ostrzeżenia}
+
+Dwa ostrzeżenia ZAP są nieistotne: pierwsze dotyczy celowego zakazu zapisywania odpowiedzi w pamięci podręcznej, drugie
+nagłówka potrzebnego tylko stronom ładującym zasoby z innych domen. Skan jest pasywny: ocenia odpowiedzi aplikacji, ale jej nie atakuje.
+
+\shot[0.8]{lab11_14_github.png}{Historia przebiegów: wdrożenia udane, zatrzymane i ręczny rollback}
+
+\section{Zalety i ryzyka podejścia}
+
+\begin{table}[H]\centering\small
+\begin{tabular}{p{7.2cm}p{7.2cm}}
+\toprule
+\textbf{Zalety} & \textbf{Ryzyka i sposoby ograniczenia} \\
+\midrule
+Błąd w kodzie zatrzymuje się na TEST, użytkownicy go nie widzą. &
+TEST nigdy nie jest identyczny z PROD. Błąd w samej konfiguracji PROD wyszedł dopiero tam, dlatego potrzebny jest
+też automatyczny rollback. \\ \addlinespace
+Testy mogą swobodnie zapisywać i kasować dane. &
+Dane testowe są małe i proste, więc nie pokażą problemów z wydajnością. Kopia danych PROD wymagałaby anonimizacji. \\ \addlinespace
+Wyciek hasła lub konta z TEST nie daje dostępu do PROD. &
+Oba namespace'y mają wspólny klaster: jego awaria lub przejęcie konta administratora dotyczy obu. Pełniejszą izolację
+dają osobne klastry. \\ \addlinespace
+Każda zmiana na PROD jest sprawdzona i zatwierdzona. &
+Aprobata bywa formalnością, a jedna osoba zatwierdza tu własne zmiany. W zespole powinien to robić ktoś inny. \\ \addlinespace
+Osobne logi i alerty: błąd na TEST nie budzi dyżurnego PROD. &
+Podwójny koszt zasobów i utrzymania. Wspólny jest też runner, na którym leżą dostępy do obu środowisk. \\
+\bottomrule
+\end{tabular}
+\caption{Zalety i ryzyka rozdzielenia środowisk}
+\end{table}
+
+\section{Wnioski}
+\begin{itemize}
+  \item Separacja to nie tylko dwa adresy. Dopiero osobne dane, hasła, sieć i uprawnienia sprawiają, że pomyłka na TEST nie
+        może zaszkodzić produkcji.
+  \item Separację trzeba sprawdzać próbą jej obejścia. Sama obecność reguł w plikach nie dowodzi, że działają.
+  \item Jeden obraz i konfiguracja poza nim dają pewność, że na PROD trafia dokładnie to, co przeszło testy.
+  \item TEST i rollback uzupełniają się: środowisko testowe wyłapało błąd w kodzie, a rollback na PROD błąd
+        w konfiguracji, której TEST nie mógł sprawdzić.
+  \item Rollback nie cofa zmian w bazie. Nowa kolumna ma więc wartość domyślną, dzięki czemu starsza wersja aplikacji nadal z nią działa.
+\end{itemize}
+\end{document}
