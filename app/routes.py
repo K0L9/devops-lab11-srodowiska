@@ -69,7 +69,8 @@ def create_note():
     text = str(data.get("text", "")).strip() if isinstance(data, dict) else ""
     if not text or len(text) > 500:
         return jsonify({"error": "pole 'text' jest wymagane (maks. 500 znaków)"}), 400
-    note = db().add(text)
+    author = str(data.get("author") or "anonim").strip()[:50]
+    note = db().add(text, author)
     result = current_app.extensions["notifier"].send(f"Nowa notatka #{note['id']}")
     NOTIFICATIONS.labels(result).inc()
     return jsonify({**note, "notification": result}), 201

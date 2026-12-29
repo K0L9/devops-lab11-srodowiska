@@ -1,6 +1,6 @@
 <# Porównanie obu środowisk: wersja, stan, konfiguracja, liczba danych. #>
 . "$PSScriptRoot\lib.ps1"
-foreach ($e in "test", "prod") {
+$(foreach ($e in "test", "prod") {
     $u = $ENVS[$e].Url
     $h = Invoke-RestMethod "$u/health"; $c = (Invoke-RestMethod "$u/config").configmap
     [pscustomobject]@{
@@ -9,4 +9,4 @@ foreach ($e in "test", "prod") {
         baza = $c.POSTGRES_DB; notatki = @(Invoke-RestMethod "$u/api/notes" | ForEach-Object { $_ }).Count
         powiadomienia = ([uri]$c.NOTIFY_URL).Host.Split(".")[0]; logi = $c.LOG_LEVEL
     }
-}
+}) | Format-Table -AutoSize

@@ -53,10 +53,13 @@ def clean_data():
     if ENV != "test":
         pytest.fail("Testy zapisujące dane wolno uruchamiać tylko na TEST")
     assert call("POST", "/api/test/reset").status_code == 200
+    yield
+    call("POST", "/api/test/reset")          # test sprząta po sobie
 
 
 def test_create_read_delete(clean_data):
-    note = call("POST", "/api/notes", json={"text": "test automatyczny"}).json()
+    note = call("POST", "/api/notes", json={"text": "test automatyczny", "author": "CI"}).json()
+    assert note["author"] == "CI"
     assert note["notification"] == "sandbox"          # endpoint piaskownicy, nie live
     assert [n["id"] for n in call("GET", "/api/notes").json()] == [note["id"]]
     assert call("DELETE", f"/api/notes/{note['id']}").status_code == 204

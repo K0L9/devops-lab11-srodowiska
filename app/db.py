@@ -65,17 +65,17 @@ class Database:
 
     @staticmethod
     def _to_dict(row) -> dict:
-        return {"id": row[0], "text": row[1], "created_at": row[2].isoformat()}
+        return {"id": row[0], "text": row[1], "created_at": row[2].isoformat(), "author": row[3]}
 
-    def add(self, text: str) -> dict:
+    def add(self, text: str, author: str) -> dict:
         with self.connect() as conn:
-            row = conn.execute("INSERT INTO notes (text) VALUES (%s) RETURNING id, text, created_at",
-                               (text,)).fetchone()
+            row = conn.execute("INSERT INTO notes (text, author) VALUES (%s, %s)"
+                               " RETURNING id, text, created_at, author", (text, author)).fetchone()
         return self._to_dict(row)
 
     def list(self) -> list[dict]:
         with self.connect() as conn:
-            rows = conn.execute("SELECT id, text, created_at FROM notes ORDER BY id").fetchall()
+            rows = conn.execute("SELECT id, text, created_at, author FROM notes ORDER BY id").fetchall()
         return [self._to_dict(r) for r in rows]
 
     def count(self) -> int:

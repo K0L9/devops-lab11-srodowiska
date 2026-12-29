@@ -24,8 +24,8 @@ class FakeDb:
     def count(self):
         return len(self.notes)
 
-    def add(self, text):
-        self.notes.append({"id": len(self.notes) + 1, "text": text, "created_at": "2026-12-29"})
+    def add(self, text, author="anonim"):
+        self.notes.append({"id": len(self.notes) + 1, "text": text, "created_at": "2026-12-29", "author": author})
         return self.notes[-1]
 
     def reset(self):
@@ -99,6 +99,12 @@ def test_health_depends_on_database():
 def test_create_note_sends_notification():
     resp = client().post("/api/notes", json={"text": "abc"})
     assert resp.status_code == 201 and resp.get_json()["notification"] == "sandbox"
+
+
+def test_author_is_optional():
+    api = client()
+    assert api.post("/api/notes", json={"text": "a", "author": "Jan"}).get_json()["author"] == "Jan"
+    assert api.post("/api/notes", json={"text": "a"}).get_json()["author"] == "anonim"
 
 
 @pytest.mark.parametrize("body", [{}, {"text": " "}, {"text": "x" * 501}, ["lista"]])

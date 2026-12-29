@@ -24,7 +24,7 @@
     <section>
       <h2>Ostatnie notatki (wszystkich: {{ count }})</h2>
       <ul>
-        {% for n in notes %}<li>#{{ n.id }} {{ n.text }}</li>{% else %}<li>brak danych</li>{% endfor %}
+        {% for n in notes %}<li>#{{ n.id }} {{ n.text }} ({{ n.author }})</li>{% else %}<li>brak danych</li>{% endfor %}
       </ul>
     </section>
   </main>
