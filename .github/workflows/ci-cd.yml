@@ -111,7 +111,7 @@ jobs:
       - run: ./scripts/test-env.ps1 -Environment test -Version "${{ needs.build.outputs.version }}"
       - name: Rollback TEST po nieudanych testach
         if: failure() && needs.deploy-test.outputs.previous != '0'
-        run: ./scripts/rollback.ps1 -Environment test -Revision ${{ needs.deploy-test.outputs.previous }}
+        run: ./scripts/rollback.ps1 -Environment test -Revision ${{ needs.deploy-test.outputs.previous }} -MarkFailed
 
   security-test:
     name: OWASP ZAP na TEST
@@ -149,4 +149,4 @@ jobs:
         run: ./scripts/test-env.ps1 -Environment prod -Version "${{ needs.build.outputs.version }}"
       - name: Rollback PROD po nieudanych testach
         if: failure() && steps.smoke.outcome == 'failure' && steps.deploy.outputs.previous != '0'
-        run: ./scripts/rollback.ps1 -Environment prod -Revision ${{ steps.deploy.outputs.previous }}
+        run: ./scripts/rollback.ps1 -Environment prod -Revision ${{ steps.deploy.outputs.previous }} -MarkFailed

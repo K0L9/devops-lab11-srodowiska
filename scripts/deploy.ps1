@@ -35,7 +35,7 @@ if ($LASTEXITCODE -ne 0) {
     Write-Host "::error::[$e] nowa wersja nie uruchomiła się poprawnie"
     $pod = Invoke-Env $e get pods -l app=notes-app --sort-by=.metadata.creationTimestamp -o name | Select-Object -Last 1
     Invoke-Env $e logs $pod --tail=6
-    if ($before -gt 0) { & "$PSScriptRoot\rollback.ps1" -Environment $e -Revision $before }
+    if ($before -gt 0) { & "$PSScriptRoot\rollback.ps1" -Environment $e -Revision $before -MarkFailed }
     exit 1
 }
 if ($env:GITHUB_OUTPUT) { "previous=$before" >> $env:GITHUB_OUTPUT }     # do rollbacku po nieudanych testach

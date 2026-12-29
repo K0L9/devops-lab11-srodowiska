@@ -13,7 +13,7 @@ rules:
     verbs: [get, list, watch, create, update, patch]
   - apiGroups: [apps]
     resources: [replicasets]
-    verbs: [get, list, watch]
+    verbs: [get, list, watch, patch]     # patch: oznaczanie nieudanych wersji
   - apiGroups: [""]
     resources: [configmaps, services]
     verbs: [get, list, watch, create, update, patch]

@@ -1,11 +1,11 @@
-# Ręczny powrót do poprzedniej wersji: Actions -> Rollback -> Run workflow.
+# Ręczny powrót do ostatniej sprawnej wersji: Actions -> Rollback -> Run workflow.
 # PROD wymaga zatwierdzenia tak samo jak zwykłe wdrożenie.
 name: Rollback
 on:
   workflow_dispatch:
     inputs:
       environment: { description: Środowisko, type: choice, options: [test, prod] }
-      revision: { description: "Rewizja (0 = poprzednia)", type: number, default: 0 }
+      revision: { description: "Rewizja (0 = ostatnia sprawna)", type: number, default: 0 }
 
 permissions:
   contents: read
