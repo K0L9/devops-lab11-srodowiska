@@ -42,6 +42,8 @@ class Database:
                         "CREATE TABLE IF NOT EXISTS notes (id SERIAL PRIMARY KEY, text TEXT NOT NULL,"
                         " created_at TIMESTAMPTZ NOT NULL DEFAULT now())"
                     )
+                    # migracja 1.1.0: kolumna z wartością domyślną, więc wersja 1.0.0 nadal działa po rollbacku
+                    conn.execute("ALTER TABLE notes ADD COLUMN IF NOT EXISTS author TEXT NOT NULL DEFAULT 'anonim'")
                     conn.execute(
                         "CREATE TABLE IF NOT EXISTS environment (only_row BOOLEAN PRIMARY KEY DEFAULT true"
                         " CHECK (only_row), name TEXT NOT NULL)"
